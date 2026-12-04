@@ -1,7 +1,11 @@
+# Supabase 무료 프로젝트는 일정 기간 활동이 적으면 일시정지됩니다.
+# 이 작업이 매일 두 번 장비 대장 데이터를 읽고, 깨우기 기록을 한 줄 써서 깨어 있게 해 줍니다.
+# (GitHub 저장소가 60일 동안 조용하면 예약 작업이 멈추므로, 읽은 시각을 기록해 저장소도 깨워 둡니다)
 name: Supabase 깨우기
 on:
   schedule:
-    - cron: "17 2 */3 * *"
+    - cron: "17 1 * * *"
+    - cron: "47 9 * * *"
   workflow_dispatch:
 permissions:
   contents: write
@@ -10,13 +14,17 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: 장비 대장 데이터 한 번 읽기
+      - name: 장비 대장 깨우기
         run: |
           URL=$(grep -oE 'url: *"[^"]+"' config.js | sed -E 's/.*"([^"]+)"/\1/')
           KEY=$(grep -oE 'key: *"[^"]+"' config.js | sed -E 's/.*"([^"]+)"/\1/')
-          code=$(curl -s -o /dev/null -w "%{http_code}" "$URL/rest/v1/docs?select=id&limit=1" -H "apikey: $KEY")
-          echo "응답 코드: $code"
-          test "$code" = "200"
+          H=(-H "apikey: $KEY" -H "Authorization: Bearer $KEY")
+          r1=$(curl -s -o /dev/null -w "%{http_code}" "$URL/rest/v1/docs?select=id,col&limit=20" "${H[@]}")
+          r2=$(curl -s -o /dev/null -w "%{http_code}" "$URL/rest/v1/docs?col=eq.equipment&select=id&limit=50" "${H[@]}")
+          r3=$(curl -s -w " %{http_code}" -X POST "$URL/rest/v1/rpc/keepalive" "${H[@]}" -H "Content-Type: application/json" -d '{}')
+          r4=$(curl -s -o /dev/null -w "%{http_code}" "$URL/auth/v1/health" "${H[@]}")
+          echo "데이터 읽기: $r1 / 장비 읽기: $r2 / 깨우기 기록: $r3 / 로그인 서버: $r4"
+          test "$r1" = "200" && test "$r2" = "200" && [[ "$r3" == *" 200" ]]
       - name: 읽은 시각 기록
         run: |
           date -u +"%Y-%m-%dT%H:%M:%SZ" > .github/last-ping.txt
