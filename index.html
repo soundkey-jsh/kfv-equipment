@@ -2980,6 +2980,54 @@ function loadExcel(){
 }
 const XL_FILL={"고정 사용":"DCE8FB","이동 사용":"DDF3E6","사용 대기":"FBF0D0","수리 대기":"FCE5D4","폐기 대상":"FADADA","미사용":"EFE6DC","폐기":"E6E8EC",
   "정상":"DDF3E6","보관":"FBF0D0","스페어":"DCE8FB","수리":"FCE5D4","고장":"FADADA"};
+/* 엑셀 '모델 사진' 시트: 모델별 대표 사진 + 모델명 · 제조사 · 수량 · 위치 · 상태 */
+async function xlThumb(assetId){ // 사진을 작게 줄여 JPEG로 (파일 크기 줄이기)
+  try{const r=await fetch(blobUrl(assetId));if(!r.ok)return null;const bmp=await createImageBitmap(await r.blob());
+    const sc=Math.min(1,320/Math.max(bmp.width,bmp.height));const w=Math.max(1,Math.round(bmp.width*sc)),h=Math.max(1,Math.round(bmp.height*sc));
+    const c=document.createElement("canvas");c.width=w;c.height=h;const g=c.getContext("2d");g.fillStyle="#fff";g.fillRect(0,0,w,h);g.drawImage(bmp,0,0,w,h);
+    const b64=c.toDataURL("image/jpeg",0.82).split(",")[1];return {b64,w,h}}catch(_){return null}
+}
+async function photoSheet(wb,list,ds,filtered,topBlock,HR,progress){
+  const groups=new Map();
+  list.forEach(i=>{const k=keyOf(i.manufacturer,i.model)||("#"+(i.type||"")+"|"+(i.id));if(!groups.has(k))groups.set(k,{k,cat:i.category||"(카테고리 없음)",mf:i.manufacturer||"",md:i.model||"",type:i.type||"",items:[]});groups.get(k).items.push(i)});
+  const cats=[...new Set(list.map(i=>i.category||"(카테고리 없음)"))];
+  const models=[...groups.values()].sort((a,b)=>cats.indexOf(a.cat)-cats.indexOf(b.cat)||b.items.length-a.items.length||a.md.localeCompare(b.md));
+  const N=6,CW=16,IMG_PT=56,CAP_PT=50; // 한 줄 6칸, 칸 너비, 사진 줄·설명 줄 높이(pt)
+  const ws=wb.addWorksheet("모델 사진");
+  for(let c=1;c<=N;c++)ws.getColumn(c).width=CW;
+  topBlock(ws,"한국민속촌 장비 모델별 사진",ds+" 기준 · "+models.length+"종 "+list.length+"대"+(filtered?" (필터 적용)":""),N);
+  const thin={style:"thin",color:{argb:"FFD6DCE0"}};const cellPx=CW*7+5,imgPx=IMG_PT*4/3;
+  // 사진 미리 받기 (동시에 6개씩)
+  const jobs=models.map(m=>{const im=m.k.startsWith("#")?[]:imagesFor(m.k);return {m,asset:im.length?im[0].assetId:null,img:null}});
+  let done=0;const todo=jobs.filter(j=>j.asset);
+  for(let i=0;i<todo.length;i+=6){await Promise.all(todo.slice(i,i+6).map(async j=>{j.img=await xlThumb(j.asset);done++;progress(done,todo.length)}))}
+  let r=HR,col=N,lastCat=null;
+  const usageLine=items=>{const m=new Map();items.forEach(i=>{const u=i.usage||"미지정";m.set(u,(m.get(u)||0)+1)});const a=[...m].sort((x,y)=>y[1]-x[1]);return a.slice(0,2).map(([u,n])=>(usageOf(u).label||u)+" "+n).join(" · ")+(a.length>2?" 외":"")};
+  const cut=(t,n)=>{t=String(t||"");return t.length>n?t.slice(0,n-1)+"…":t};
+  for(const j of jobs){const m=j.m;
+    if(m.cat!==lastCat){ // 카테고리 제목 줄
+      r+= (lastCat===null?0:2);lastCat=m.cat;col=N;
+      const h=ws.getRow(r);ws.mergeCells(r,1,r,N);h.getCell(1).value=m.cat+"  ·  "+models.filter(x=>x.cat===m.cat).length+"종 "+list.filter(i=>(i.category||"(카테고리 없음)")===m.cat).length+"대";
+      h.getCell(1).font={name:"맑은 고딕",size:10,bold:true,color:{argb:"FFFFFFFF"}};h.getCell(1).fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF1D2B36"}};h.getCell(1).alignment={vertical:"middle",indent:1};h.height=18;
+      r-=1; // 다음 블록이 바로 아래에서 시작
+    }
+    if(col>=N){col=0;r+=2;ws.getRow(r).height=IMG_PT;ws.getRow(r+1).height=CAP_PT}
+    const c=col+1,ic=ws.getCell(r,c),cc=ws.getCell(r+1,c);
+    ic.border={top:thin,left:thin,right:thin};cc.border={bottom:thin,left:thin,right:thin};
+    if(j.img){const id=wb.addImage({base64:j.img.b64,extension:"jpeg"});const sc=Math.min((cellPx-10)/j.img.w,(imgPx-8)/j.img.h);const w=j.img.w*sc,h=j.img.h*sc;
+      ws.addImage(id,{tl:{nativeCol:c-1,nativeColOff:Math.round((cellPx-w)/2*9525),nativeRow:r-1,nativeRowOff:Math.round((imgPx-h)/2*9525)},ext:{width:w,height:h},editAs:"oneCell"})}
+    else{ic.value="사진 없음";ic.font={name:"맑은 고딕",size:8,color:{argb:"FF9AA6B2"}};ic.alignment={horizontal:"center",vertical:"middle"}}
+    const locs=[...new Set(m.items.map(i=>i.location).filter(Boolean))];
+    // 한 칸에 4줄: 모델 / 제조사·타입 / 수량·위치 / 상태 (길면 줄여서 줄이 넘치지 않게)
+    cc.value={richText:[{text:cut(m.md||m.type||"(모델 없음)",24)+"\n",font:{name:"맑은 고딕",size:8.5,bold:true}},{text:cut([m.mf==="0"?"":m.mf,m.type].filter(Boolean).join(" · "),26)+"\n",font:{name:"맑은 고딕",size:7.5,color:{argb:"FF5B6B78"}}},
+      {text:m.items.length+"대 · "+cut(locs[0]||"위치 없음",9)+(locs.length>1?" 외 "+(locs.length-1):"")+"\n",font:{name:"맑은 고딕",size:7.5,bold:true}},{text:usageLine(m.items),font:{name:"맑은 고딕",size:7,color:{argb:"FF5B6B78"}}}]};
+    cc.alignment={vertical:"top",horizontal:"center",wrapText:true};
+    col++;
+  }
+  ws.pageSetup={orientation:"portrait",paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:0,horizontalCentered:true,margins:{left:0.4,right:0.4,top:0.5,bottom:0.5,header:0.2,footer:0.2}};
+  ws.headerFooter={oddFooter:"&C&8&P / &N"};
+  return ws;
+}
 async function exportXlsx(dl){
   const btn=$("xlsxBtn");const old=btn.textContent;btn.disabled=true;btn.textContent="엑셀 만드는 중…";
   try{
@@ -3030,8 +3078,14 @@ async function exportXlsx(dl){
       ["No.","관리번호","카테고리","Field Code","장비 타입","제조사","모델","구입연도","위치","용도","상태"],
       list.map((i,n)=>[n+1,i.assetId||"",i.category||"",i.field||"",i.type||"",i.manufacturer||"",i.model||"",Number(i.year)||"",i.location||"",i.assign||"",i.usage||"미지정"]),
       [6,24,16,16,22,14,22,9,13,20,18],11);
-    for(let r=HR+1;r<=ws.rowCount;r++){ws.getCell(r,1).alignment={horizontal:"center",vertical:"top"};ws.getCell(r,8).alignment={horizontal:"center",vertical:"top"};ws.getCell(r,2).font={name:"Consolas",size:10}}
-    // 2. 요약
+    for(let r=HR+1;r<=ws.rowCount;r++){ws.getCell(r,1).alignment={horizontal:"center",vertical:"top"};ws.getCell(r,8).alignment={horizontal:"center",vertical:"top"};ws.getCell(r,2).font={name:"Consolas",size:9}}
+    // 출력 장수 줄이기: 글자 9pt, 여백 좁게, 쪽 번호
+    for(let r=HR+1;r<=ws.rowCount;r++)ws.getRow(r).eachCell({includeEmpty:true},(c,ci)=>{if(ci!==2)c.font={name:"맑은 고딕",size:9}});
+    ws.pageSetup.margins={left:0.3,right:0.3,top:0.4,bottom:0.45,header:0.2,footer:0.2};ws.headerFooter={oddFooter:"&C&8&P / &N"};
+    // 2. 모델 사진 — 같은 모델은 대표 사진 한 장, 한 줄에 6개씩 작게 (A4 세로 몇 장 안에 들어가게)
+    await photoSheet(wb,list,ds,filtered,topBlock,HR,(d,t)=>{btn.textContent="사진 넣는 중… "+d+"/"+t});
+    btn.textContent="엑셀 만드는 중…";
+    // 3. 요약
     const sm=wb.addWorksheet("요약");
     sm.getColumn(1).width=28;sm.getColumn(2).width=10;
     topBlock(sm,"한국민속촌 장비 대장 요약",ds+" 기준 · 장비 "+list.length+"대"+(filtered?" (화면 필터 적용)":""),2);
