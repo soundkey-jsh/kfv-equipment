@@ -231,6 +231,11 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center}
 .tktop{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
 .tkcard{display:flex;flex-direction:column;gap:8px;text-align:left;width:100%;border:1px solid var(--line);border-radius:8px;padding:12px 14px;background:var(--surface);color:inherit;font:inherit;cursor:pointer}
 .tkcard:hover{border-color:var(--accent)}
+.tkcard.closed{opacity:.85;background:var(--bg)}
+.tkdone{font-size:12px;font-weight:700;color:var(--green);white-space:nowrap}
+.tkclosedbtn{align-self:flex-start;margin-top:6px}
+.tkclosed{padding:10px 12px;border-radius:8px;background:color-mix(in srgb,var(--green) 12%,transparent);font-size:13.5px}.tkclosed b{color:var(--green)}
+.tkclose{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}.tkclose input{font:inherit;padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--fg)}
 .tkch{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.tkch b{font-size:15px;flex:1;min-width:0;overflow-wrap:anywhere}
 .tkkind{font-size:11.5px;font-weight:700;padding:2px 8px;border-radius:10px;background:var(--accent-soft);color:var(--accent);white-space:nowrap}
 .tkkind.k-2{background:color-mix(in srgb,var(--green) 15%,transparent);color:var(--green)}
@@ -2459,7 +2464,7 @@ dropZone($("ntForm"),f=>ntAddFiles(f),()=>ntCanWrite());
    taskitems/<id> : {list, t:"eq"|"mic", ref, lab, st:""|"done"|"issue", note, who, whoName, when, at, prev}
    누구나 보기 · 음향감독 담기/체크 · 목록 삭제는 만든 사람 또는 소유자 */
 const TK_KINDS=["청소","점검","테스트","기타"];
-let tkAddOpen=false,tkPending=false,tasks=[],tkItems=[],tkSubbed=false,tkQ="",tkCur=null,tkFilter="all",tkBack=false,tkEditing=null,tkName="";
+let tkShowClosed=false,tkAddOpen=false,tkPending=false,tasks=[],tkItems=[],tkSubbed=false,tkQ="",tkCur=null,tkFilter="all",tkBack=false,tkEditing=null,tkName="";
 const tkCanWrite=()=>!!db&&canWrite&&!!myId;
 const tkCanDel=t=>tkCanWrite()&&(amOwner||t.by===myId);
 async function tkMyName(){if(tkName)return tkName;if(typeof ntMyName==="string"&&ntMyName)return tkName=ntMyName;
@@ -2468,6 +2473,7 @@ const tkId=(list,t,ref)=>(list+"__"+t+"__"+ref).replace(/[^A-Za-z0-9_-]/g,"_").s
 function tkRef(e){if(e.t==="mic"){const m=mics.find(x=>x._id===e.ref);return m?{ok:true,lab:micTitle(m),sub:[m.kind,m.model].filter(Boolean).join(" · "),loc:m.storage||m.venue||"",open:()=>openMic(m)}:null}
   const i=items.find(x=>x.id===e.ref);return i?{ok:true,lab:i.assetId||"(관리번호 없음)",sub:[i.type,[i.manufacturer,i.model].filter(Boolean).join(" ")].filter(Boolean).join(" · "),loc:i.location||"",open:()=>openPanel(i)}:null}
 const tkClearQ=()=>{tkQ=""};
+const tkToday=()=>{const d=new Date();return d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0")};
 const tkOf=id=>tkItems.filter(e=>e.list===id);
 function tkCount(id){const l=tkOf(id);return {total:l.length,done:l.filter(e=>e.st==="done").length,issue:l.filter(e=>e.st==="issue").length}}
 function tkDday(due){if(!due)return null;const d=new Date(due+"T00:00:00"),t=new Date();t.setHours(0,0,0,0);const n=Math.round((d-t)/864e5);return n}
@@ -2501,6 +2507,18 @@ function tkRender(){
     if(w){const n=el("button","btn primary","+ 새 작업 목록");n.type="button";n.onclick=()=>{tkEditing="new";renderTk()};top.append(n)}
     P.append(top);
     if(!tasks.length){P.append(el("p","empty",tkSubbed?"아직 작업 목록이 없습니다.":"불러오는 중…"));return}
+    const open=tasks.filter(x=>!x.closed),closed=tasks.filter(x=>x.closed).sort((a,b)=>String(b.closed).localeCompare(String(a.closed)));
+    const card=t=>{const c=tkCount(t._id),card=el("button","tkcard"+(t.closed?" closed":""));card.type="button";card.onclick=()=>{tkCur=t._id;tkFilter="all";tkQ="";tkAddOpen=false;renderTk();$("tkOverlay").querySelector(".panel").scrollTop=0};
+      const h=el("div","tkch");h.append(el("span","tkkind k-"+(TK_KINDS.indexOf(t.kind)+1),t.kind||"기타"),el("b",null,t.name||"(이름 없음)"));
+      if(t.closed)h.append(el("span","tkdone","완료 "+t.closed));
+      else{const dd=tkDday(t.due);if(dd!=null)h.append(el("span","tkdue"+(dd<0?" late":""),dd===0?"오늘까지":dd>0?"D-"+dd:(-dd)+"일 지남"))}
+      card.append(h,tkBar(c));
+      const m=el("div","tkcm");m.append(el("span",null,"완료 "+c.done+" · 문제 "+c.issue+" · 남음 "+(c.total-c.done-c.issue)+" / 전체 "+c.total),el("span",null,(t.closed?"완료 처리 "+(t.closedByName||""):(t.round>1?t.round+"회차 · ":"")+(t.byName||""))));card.append(m);return card};
+    if(!open.length)P.append(el("p","empty","진행 중인 작업이 없습니다."));
+    open.sort((a,b)=>String(a.due||"9999").localeCompare(String(b.due||"9999"))||String(b.at||"").localeCompare(String(a.at||""))).forEach(t=>P.append(card(t)));
+    if(closed.length){const tg=el("button","btn tkclosedbtn",(tkShowClosed?"▾ ":"▸ ")+"완료된 작업 ("+closed.length+")");tg.type="button";tg.setAttribute("aria-expanded",String(tkShowClosed));
+      tg.onclick=()=>{tkShowClosed=!tkShowClosed;renderTk()};P.append(tg);if(tkShowClosed)closed.forEach(t=>P.append(card(t)))}
+    return;
     const list=tasks.slice().sort((a,b)=>{const ca=tkCount(a._id),cb=tkCount(b._id);const fa=ca.total&&ca.done+ca.issue===ca.total,fb=cb.total&&cb.done+cb.issue===cb.total;
       return (fa-fb)||String(a.due||"9999").localeCompare(String(b.due||"9999"))||String(b.at||"").localeCompare(String(a.at||""))});
     list.forEach(t=>{const c=tkCount(t._id),card=el("button","tkcard");card.type="button";card.onclick=()=>{tkCur=t._id;tkFilter="all";tkQ="";tkAddOpen=false;renderTk();$("tkOverlay").querySelector(".panel").scrollTop=0};
@@ -2515,19 +2533,31 @@ function tkRender(){
   $("tkTitleH").textContent=t.name||"작업 목록";
   const c=tkCount(t._id);
   const info=el("div","tkinfo");const h=el("div","tkch");h.append(el("span","tkkind k-"+(TK_KINDS.indexOf(t.kind)+1),t.kind||"기타"));
-  if(t.due){const dd=tkDday(t.due),fin=c.total&&c.done+c.issue===c.total;h.append(el("span","tkdue"+(dd<0&&!fin?" late":""),"마감 "+t.due+(fin?"":dd===0?" · 오늘":dd>0?" · D-"+dd:" · "+(-dd)+"일 지남")))}
+  if(t.due){const dd=tkDday(t.due),fin=t.closed||(c.total&&c.done+c.issue===c.total);h.append(el("span","tkdue"+(dd<0&&!fin?" late":""),"마감 "+t.due+(fin?"":dd===0?" · 오늘":dd>0?" · D-"+dd:" · "+(-dd)+"일 지남")))}
   h.append(el("span","tkby",(t.round>1?t.round+"회차 · ":"")+"만든 사람 "+(t.byName||"")));info.append(h);
+  if(t.closed){const b=el("div","tkclosed");b.append(el("b",null,"완료된 작업"),document.createTextNode(" · 완료일 "+t.closed+(t.closedByName?" · "+t.closedByName:"")));info.append(b)}
   if(t.memo){const mm=el("p","tkmemo");ntLinkify(mm,String(t.memo));info.append(mm)}
   info.append(tkBar(c));
   const pct=c.total?Math.round((c.done+c.issue)/c.total*100):0;
   info.append(el("div","tkpct",c.total?(c.done+c.issue)+" / "+c.total+" 확인 ("+pct+"%) · 완료 "+c.done+" · 문제 있음 "+c.issue:"아직 담은 장비가 없습니다"));
-  if(w){const a=el("div","tkacts");
+  if(w&&!t.closed){const z=el("div","tkclose");const lab=el("label",null,"완료일 ");const dt=document.createElement("input");dt.type="date";dt.value=tkToday();dt.setAttribute("aria-label","완료일");lab.append(dt);
+    const cb=el("button","btn primary","작업 완료 처리");cb.type="button";
+    cb.onclick=async()=>{const day=dt.value||tkToday();const left=c.total-c.done-c.issue;
+      const ok=await askConfirm("이 작업을 완료 처리할까요?",(t.name||"")+" · 완료일 "+day+(left?" · 아직 체크하지 않은 항목이 "+left+"개 있습니다.":"")+" 완료된 작업으로 옮겨지고, 필요하면 다시 진행으로 돌릴 수 있습니다.",null,null,"완료 처리",null,true);if(!ok)return;
+      cb.disabled=true;try{await db.collection("tasks").doc(t._id).update({closed:day,closedAt:new Date().toISOString(),closedBy:myId,closedByName:await tkMyName()});toast("완료된 작업으로 옮겼습니다");tkCur=null;renderTk()}catch(err){cb.disabled=false;toast(errMsg(err))}};
+    z.append(lab,cb);info.append(z)}
+  if(w&&t.closed){const a=el("div","tkacts");const ro=el("button","btn","완료 취소 (다시 진행)");ro.type="button";
+    ro.onclick=async()=>{const ok=await askConfirm("완료를 취소할까요?","진행 중인 작업 목록으로 다시 옮깁니다.",null,null,"완료 취소",null,true);if(!ok)return;
+      try{await db.collection("tasks").doc(t._id).update({closed:null,closedAt:null,closedBy:null,closedByName:null});toast("진행 중으로 되돌렸습니다")}catch(err){toast(errMsg(err))}};a.append(ro);
+    if(tkCanDel(t)){const d=el("button","btn danger","목록 삭제");d.type="button";d.onclick=()=>tkDelete(t);a.append(d)}info.append(a)}
+  if(w&&!t.closed){const a=el("div","tkacts");
     const e=el("button","btn","목록 정보 수정");e.type="button";e.onclick=()=>{tkEditing=t._id;renderTk()};a.append(e);
     const r=el("button","btn","다시 시작");r.type="button";r.title="체크를 모두 풀고 다음 회차로";r.onclick=()=>tkRestart(t);a.append(r);
     if(tkCanDel(t)){const d=el("button","btn danger","목록 삭제");d.type="button";d.onclick=()=>tkDelete(t);a.append(d)}
     info.append(a)}
   P.append(info);
-  if(w)P.append(tkAdder(t));
+  const wl=w&&!t.closed; // 완료된 작업은 기록으로 보관: 담기·체크 잠금
+  if(wl)P.append(tkAdder(t));
   // 필터
   const seg=el("div","viewseg tkseg");const left=c.total-c.done-c.issue;
   [["all","전체 "+c.total],["left","남음 "+left],["issue","문제 "+c.issue],["done","완료 "+c.done]].forEach(([k,lab])=>{const b=el("button","vseg",lab);b.type="button";b.setAttribute("aria-pressed",String(tkFilter===k));b.onclick=()=>{tkFilter=k;renderTk()};seg.append(b)});
@@ -2538,7 +2568,7 @@ function tkRender(){
   if(!rows.length)L.append(el("p","empty",c.total?"해당하는 장비가 없습니다.":"위에서 장비나 핀마이크를 담아 주세요."));
   rows.forEach(({e,r})=>{const loc=r?r.loc||"위치 없음":"삭제된 항목";
     if(loc!==lastLoc){lastLoc=loc;L.append(el("div","tkloc",loc))}
-    L.append(tkRow(e,r,w))});
+    L.append(tkRow(e,r,wl))});
   P.append(L);
   if(Array.isArray(t.rounds)&&t.rounds.length){const d=document.createElement("details");d.className="tkrounds";d.append(el("summary",null,"지난 회차 기록 ("+t.rounds.length+")"));
     t.rounds.slice().reverse().forEach(x=>{const b=el("div","tkround");b.append(el("b",null,x.n+"회차 · "+String(x.endedAt||"").slice(0,10)),el("span",null," 완료 "+x.done+" · 문제 "+x.issue+" / 전체 "+x.total));
@@ -2648,13 +2678,13 @@ function tkPanel(t,ref){
   if(!mine.length&&!w){box.hidden=true;return}
   box.hidden=false;box.append(el("div","sect","작업 목록"));
   mine.forEach(e=>{const tk=tasks.find(x=>x._id===e.list);if(!tk)return;
-    const r=el("div","tkpl");const a=el("button","tklab",tk.name||"(이름 없음)");a.type="button";a.onclick=()=>tkOpen(tk._id);
+    const r=el("div","tkpl");const a=el("button","tklab",(tk.name||"(이름 없음)")+(tk.closed?" (완료 "+tk.closed+")":""));a.type="button";a.onclick=()=>tkOpen(tk._id);
     r.append(el("span","tkkind k-"+(TK_KINDS.indexOf(tk.kind)+1),tk.kind||"기타"),a);
     const s=e.st==="done"?"완료 · "+(e.whoName||"")+" · "+tkWhen(e.when):e.st==="issue"?"문제 있음 · "+(e.whoName||"")+" · "+tkWhen(e.when)+(e.note?" — "+e.note:""):"아직 안 함";
     r.append(el("span","tkpls st-"+(e.st||"none"),s));
     if(!e.st&&e.prev&&e.prev.st)r.append(el("span","tkplp","지난 "+(e.prev.round||"")+"회차: "+(e.prev.st==="done"?"완료":"문제 있음")+" "+String(e.prev.when||"").slice(0,10)));
     box.append(r)});
-  if(w){const opts=tasks.filter(x=>!mine.some(e=>e.list===x._id)).sort((a,b)=>String(b.at||"").localeCompare(String(a.at||"")));
+  if(w){const opts=tasks.filter(x=>!x.closed&&!mine.some(e=>e.list===x._id)).sort((a,b)=>String(b.at||"").localeCompare(String(a.at||"")));
     const row=el("div","tkpadd");const sel=document.createElement("select");sel.setAttribute("aria-label","담을 작업 목록");
     sel.append(new Option(opts.length?"담을 작업 목록 고르기…":"담을 수 있는 작업 목록이 없습니다",""));opts.forEach(x=>sel.append(new Option("["+(x.kind||"기타")+"] "+(x.name||""),x._id)));
     const b=el("button","btn","작업 목록에 담기");b.type="button";
