@@ -2988,43 +2988,58 @@ async function xlThumb(assetId){ // 사진을 작게 줄여 JPEG로 (파일 크�
     const b64=c.toDataURL("image/jpeg",0.82).split(",")[1];return {b64,w,h}}catch(_){return null}
 }
 async function photoSheet(wb,list,ds,filtered,topBlock,HR,progress){
+  // 모델마다 한 칸: [대표 사진 | 모델 정보 | 장비 번호·상태 3열] — 같은 모델은 사진 한 장
   const groups=new Map();
   list.forEach(i=>{const k=keyOf(i.manufacturer,i.model)||("#"+(i.type||"")+"|"+(i.id));if(!groups.has(k))groups.set(k,{k,cat:i.category||"(카테고리 없음)",mf:i.manufacturer||"",md:i.model||"",type:i.type||"",items:[]});groups.get(k).items.push(i)});
   const cats=[...new Set(list.map(i=>i.category||"(카테고리 없음)"))];
   const models=[...groups.values()].sort((a,b)=>cats.indexOf(a.cat)-cats.indexOf(b.cat)||b.items.length-a.items.length||a.md.localeCompare(b.md));
-  const N=6,CW=16,IMG_PT=56,CAP_PT=50; // 한 줄 6칸, 칸 너비, 사진 줄·설명 줄 높이(pt)
+  models.forEach(m=>m.items.sort((a,b)=>String(a.assetId||"").localeCompare(String(b.assetId||""),"en",{numeric:true})));
+  const U=3,RH=13,MINR=3,PW=11; // 장비 열 수, 줄 높이(pt), 사진 칸 최소 줄 수, 사진 칸 너비
   const ws=wb.addWorksheet("모델 사진");
-  for(let c=1;c<=N;c++)ws.getColumn(c).width=CW;
-  topBlock(ws,"한국민속촌 장비 모델별 사진",ds+" 기준 · "+models.length+"종 "+list.length+"대"+(filtered?" (필터 적용)":""),N);
-  const thin={style:"thin",color:{argb:"FFD6DCE0"}};const cellPx=CW*7+5,imgPx=IMG_PT*4/3;
+  ws.getColumn(1).width=PW;ws.getColumn(2).width=22;for(let c=0;c<U;c++)ws.getColumn(3+c).width=23;
+  topBlock(ws,"장비 모델별 사진 대장",ds+" 기준 · "+models.length+"종 "+list.length+"대"+(filtered?" (필터 적용)":""),2+U);
+  // 제목이 첫 칸 너비에 잘리지 않게 합친 칸을 풀고 옆 칸으로 이어 보이게
+  try{ws.unMergeCells(1,1,2,1)}catch(_){}
+  {const t=ws.getCell(2,1);t.value="장비 모델별 사진 대장";t.font={name:"맑은 고딕",size:15,bold:true};t.alignment={vertical:"bottom"};ws.getCell(1,1).value=null;
+   const sb=ws.getCell(3,1);sb.alignment={vertical:"top"}}
+  const line={style:"thin",color:{argb:"FFB8C2CA"}},hair={style:"hair",color:{argb:"FFD6DCE0"}};
+  const F=(sz,o)=>Object.assign({name:"맑은 고딕",size:sz},o||{});
+  // 상태 색 안내
+  const lg=ws.getRow(HR);lg.height=15;let lc=1;ws.getCell(HR,1).value="상태 색";ws.getCell(HR,1).font=F(7.5,{bold:true});
+  const shown=USAGE.filter(u=>list.some(i=>(i.usage||"")===u.id));
+  ws.mergeCells(HR,2,HR,2+U);ws.getCell(HR,2).value={richText:shown.map(u=>({text:"■ ",font:F(9,{color:{argb:"FF"+(({"고정 사용":"3B6FD8","이동 사용":"2E9E5B","사용 대기":"C9A227","수리 대기":"D9822B","폐기 대상":"C0392B","미사용":"9C8A73","폐기":"8A94A3"})[u.id]||"8A94A3")}})})).flatMap((x,k)=>[x,{text:(shown[k].label||shown[k].id||"미지정")+"   ",font:F(7.5)}])};
   // 사진 미리 받기 (동시에 6개씩)
   const jobs=models.map(m=>{const im=m.k.startsWith("#")?[]:imagesFor(m.k);return {m,asset:im.length?im[0].assetId:null,img:null}});
   let done=0;const todo=jobs.filter(j=>j.asset);
   for(let i=0;i<todo.length;i+=6){await Promise.all(todo.slice(i,i+6).map(async j=>{j.img=await xlThumb(j.asset);done++;progress(done,todo.length)}))}
-  let r=HR,col=N,lastCat=null;
-  const usageLine=items=>{const m=new Map();items.forEach(i=>{const u=i.usage||"미지정";m.set(u,(m.get(u)||0)+1)});const a=[...m].sort((x,y)=>y[1]-x[1]);return a.slice(0,2).map(([u,n])=>(usageOf(u).label||u)+" "+n).join(" · ")+(a.length>2?" 외":"")};
-  const cut=(t,n)=>{t=String(t||"");return t.length>n?t.slice(0,n-1)+"…":t};
+  let r=HR+1,lastCat=null;const colPx=PW*7+5;
   for(const j of jobs){const m=j.m;
-    if(m.cat!==lastCat){ // 카테고리 제목 줄
-      r+= (lastCat===null?0:2);lastCat=m.cat;col=N;
-      const h=ws.getRow(r);ws.mergeCells(r,1,r,N);h.getCell(1).value=m.cat+"  ·  "+models.filter(x=>x.cat===m.cat).length+"종 "+list.filter(i=>(i.category||"(카테고리 없음)")===m.cat).length+"대";
-      h.getCell(1).font={name:"맑은 고딕",size:10,bold:true,color:{argb:"FFFFFFFF"}};h.getCell(1).fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF1D2B36"}};h.getCell(1).alignment={vertical:"middle",indent:1};h.height=18;
-      r-=1; // 다음 블록이 바로 아래에서 시작
-    }
-    if(col>=N){col=0;r+=2;ws.getRow(r).height=IMG_PT;ws.getRow(r+1).height=CAP_PT}
-    const c=col+1,ic=ws.getCell(r,c),cc=ws.getCell(r+1,c);
-    ic.border={top:thin,left:thin,right:thin};cc.border={bottom:thin,left:thin,right:thin};
-    if(j.img){const id=wb.addImage({base64:j.img.b64,extension:"jpeg"});const sc=Math.min((cellPx-10)/j.img.w,(imgPx-8)/j.img.h);const w=j.img.w*sc,h=j.img.h*sc;
-      ws.addImage(id,{tl:{nativeCol:c-1,nativeColOff:Math.round((cellPx-w)/2*9525),nativeRow:r-1,nativeRowOff:Math.round((imgPx-h)/2*9525)},ext:{width:w,height:h},editAs:"oneCell"})}
-    else{ic.value="사진 없음";ic.font={name:"맑은 고딕",size:8,color:{argb:"FF9AA6B2"}};ic.alignment={horizontal:"center",vertical:"middle"}}
+    if(m.cat!==lastCat){lastCat=m.cat;r++;const h=ws.getRow(r);ws.mergeCells(r,1,r,2+U);
+      h.getCell(1).value=m.cat+"  ·  "+models.filter(x=>x.cat===m.cat).length+"종 "+list.filter(i=>(i.category||"(카테고리 없음)")===m.cat).length+"대";
+      h.getCell(1).font=F(10,{bold:true,color:{argb:"FFFFFFFF"}});h.getCell(1).fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF1D2B36"}};h.getCell(1).alignment={vertical:"middle",indent:1};h.height=18;r++}
+    const n=m.items.length,k=Math.max(MINR,Math.ceil(n/U)),r0=r,r1=r+k-1;
+    for(let x=r0;x<=r1;x++)ws.getRow(x).height=RH;
+    ws.mergeCells(r0,1,r1,1);ws.mergeCells(r0,2,r1,2);
+    // 사진: 위쪽 MINR줄 안에 가운데
+    const boxH=MINR*RH*4/3;
+    if(j.img){const id=wb.addImage({base64:j.img.b64,extension:"jpeg"});const sc=Math.min((colPx-8)/j.img.w,(boxH-6)/j.img.h);const w=j.img.w*sc,h=j.img.h*sc;
+      ws.addImage(id,{tl:{nativeCol:0,nativeColOff:Math.round((colPx-w)/2*9525),nativeRow:r0-1,nativeRowOff:Math.round((boxH-h)/2*9525)},ext:{width:w,height:h},editAs:"oneCell"})}
+    else{const c=ws.getCell(r0,1);c.value="사진 없음";c.font=F(7,{color:{argb:"FF9AA6B2"}});c.alignment={horizontal:"center",vertical:"middle"}}
+    // 모델 정보
     const locs=[...new Set(m.items.map(i=>i.location).filter(Boolean))];
-    // 한 칸에 4줄: 모델 / 제조사·타입 / 수량·위치 / 상태 (길면 줄여서 줄이 넘치지 않게)
-    cc.value={richText:[{text:cut(m.md||m.type||"(모델 없음)",24)+"\n",font:{name:"맑은 고딕",size:8.5,bold:true}},{text:cut([m.mf==="0"?"":m.mf,m.type].filter(Boolean).join(" · "),26)+"\n",font:{name:"맑은 고딕",size:7.5,color:{argb:"FF5B6B78"}}},
-      {text:m.items.length+"대 · "+cut(locs[0]||"위치 없음",9)+(locs.length>1?" 외 "+(locs.length-1):"")+"\n",font:{name:"맑은 고딕",size:7.5,bold:true}},{text:usageLine(m.items),font:{name:"맑은 고딕",size:7,color:{argb:"FF5B6B78"}}}]};
-    cc.alignment={vertical:"top",horizontal:"center",wrapText:true};
-    col++;
+    const info=ws.getCell(r0,2);
+    info.value={richText:[{text:(m.md||m.type||"(모델 없음)")+"\n",font:F(8.5,{bold:true})},{text:[m.mf==="0"?"":m.mf,m.type].filter(Boolean).join(" · ")+"\n",font:F(7.5,{color:{argb:"FF5B6B78"}})},
+      {text:n+"대",font:F(8,{bold:true})},{text:" · "+(locs.slice(0,3).join(", ")+(locs.length>3?" 외 "+(locs.length-3):"")||"위치 없음"),font:F(7.5)}]};
+    info.alignment={vertical:"top",wrapText:true};
+    // 장비 번호 · 상태 (상태 색으로 칸 채움)
+    m.items.forEach((it,q)=>{const rr=r0+Math.floor(q/U),cc=3+(q%U);const c=ws.getCell(rr,cc);const u=it.usage||"미지정";const lab=usageOf(u).label||u;
+      c.value={richText:[{text:(it.assetId||"(번호 없음)")+"  ",font:{name:"Consolas",size:7.5}},{text:lab,font:F(7,{bold:true})}]};
+      c.alignment={vertical:"middle",shrinkToFit:true};const f=XL_FILL[u];if(f)c.fill={type:"pattern",pattern:"solid",fgColor:{argb:"FF"+f}};c.border={bottom:hair,right:hair}});
+    // 칸 테두리
+    for(let x=r0;x<=r1;x++)for(let c=1;c<=2+U;c++){const cell=ws.getCell(x,c);cell.border=Object.assign({},cell.border||{},x===r0?{top:line}:{},x===r1?{bottom:line}:{},c===1?{left:line}:{},c===2+U?{right:line}:{},c<=2?{right:line}:{})}
+    r=r1+1;
   }
-  ws.pageSetup={orientation:"portrait",paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:0,horizontalCentered:true,margins:{left:0.4,right:0.4,top:0.5,bottom:0.5,header:0.2,footer:0.2}};
+  ws.pageSetup={orientation:"portrait",paperSize:9,fitToPage:true,fitToWidth:1,fitToHeight:0,horizontalCentered:true,margins:{left:0.3,right:0.3,top:0.4,bottom:0.45,header:0.2,footer:0.2}};
   ws.headerFooter={oddFooter:"&C&8&P / &N"};
   return ws;
 }
@@ -3082,7 +3097,7 @@ async function exportXlsx(dl){
     // 출력 장수 줄이기: 글자 9pt, 여백 좁게, 쪽 번호
     for(let r=HR+1;r<=ws.rowCount;r++)ws.getRow(r).eachCell({includeEmpty:true},(c,ci)=>{if(ci!==2)c.font={name:"맑은 고딕",size:9}});
     ws.pageSetup.margins={left:0.3,right:0.3,top:0.4,bottom:0.45,header:0.2,footer:0.2};ws.headerFooter={oddFooter:"&C&8&P / &N"};
-    // 2. 모델 사진 — 같은 모델은 대표 사진 한 장, 한 줄에 6개씩 작게 (A4 세로 몇 장 안에 들어가게)
+    // 2. 모델 사진 — 같은 모델은 대표 사진 한 장 + 장비 번호·상태 목록
     await photoSheet(wb,list,ds,filtered,topBlock,HR,(d,t)=>{btn.textContent="사진 넣는 중… "+d+"/"+t});
     btn.textContent="엑셀 만드는 중…";
     // 3. 요약
